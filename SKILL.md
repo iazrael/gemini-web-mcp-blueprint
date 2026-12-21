@@ -32,7 +32,7 @@ Do **not** ask the user to install third-party black-box plugins. Write clean, a
   │   │   └── credentialPrivacy.ts      # 4-stream line-buffered UTF-8 redaction + [已打码] write guard
   │   ├── tools/
   │   │   ├── fsTools.ts                # list_dir, read_file, search_text, edit_file, edit_files, create_file
-  │   │   └── gitTools.ts               # git_read (RO) + git_write (workspace-confined via cwd)
+  │   │   └── gitTools.ts               # git_read (RO) + git_write (workspace-confined via cwd) + git_push (REVERSIBLE_WRITE)
   │   └── jobs/
   │       └── jobManager.ts             # Clean-room env isolation + wait_seconds + job_list + detached -pid kill
   └── tests/
@@ -211,14 +211,14 @@ Register these 4 tool groups plus `list_projects` on `McpServer` using `zod`:
 
 ### Multi-Workspace Routing (`WORKSPACE_ROOTS` + `project` param)
 - Default workspace = `WORKSPACE_ROOT` (`.env`). Optional extra named workspaces: `WORKSPACE_ROOTS=name=/absolute/path,...` (comma-separated pairs; names must match `[A-Za-z0-9_-]+`, paths must be absolute, duplicates rejected; `fs.realpathSync.native` every root at startup so missing directories fail fast).
-- Every path-taking tool (`list_dir`, `read_file`, `search_text`, `edit_file`, `edit_files`, `create_file`, `git_read`, `git_write`, `job_start`) **requires** `project: string` — no implicit default. `"default"` = `WORKSPACE_ROOT` (auto-registered alias); other names come from `list_projects`; unknown or empty string → hard `PROJECT_NOT_FOUND` error, **never** a silent fallback to another root.
+- Every path-taking tool (`list_dir`, `read_file`, `search_text`, `edit_file`, `edit_files`, `create_file`, `git_read`, `git_write`, `git_push`, `job_start`) **requires** `project: string` — no implicit default. `"default"` = `WORKSPACE_ROOT` (auto-registered alias); other names come from `list_projects`; unknown or empty string → hard `PROJECT_NOT_FOUND` error, **never** a silent fallback to another root.
 - **`list_projects`** (no input) returns `{ projects: Array<{ name: string, is_default: boolean }> }` (with `"default"` first, no host absolute paths exposed) so the model can discover valid `project` names without being lured into passing absolute paths.
 - Security invariants:
   - Each named root goes through the same `resolveSafe` confinement as the default root (lexical + realpath traversal check, symlink escape, secret-file deny-list, `.git` read-only).
   - `JobManager.start` receives the per-call root and still resolves `cwd` through `resolveSafe`.
   - Keep the roots lookup on a `Object.create(null)` map with a `typeof === "string"` guard so project names can never resolve through prototype-chain keys (`__proto__` etc.).
 - **Tool annotations & compact JSON (mandatory — cuts host re-confirmation and token bloat)**:
-  - Declare MCP `annotations` in every `tools/list` entry. Pure readers (`list_projects`, `list_dir`, `read_file`, `search_text`, `git_read`, `job_status`, `job_list`) → `{ readOnlyHint: true, destructiveHint: false }`. Reversible writes (`edit_file`/`edit_files` back up before overwrite, `create_file` is create-only and refuses existing paths) → `{ readOnlyHint: false, destructiveHint: false }`. **Leave `job_start`, `job_stop`, `git_write` unannotated**: they keep the spec default `destructiveHint: true`, which is the intended consent gate for arbitrary execution and git writes.
+  - Declare MCP `annotations` in every `tools/list` entry. Pure readers (`list_projects`, `list_dir`, `read_file`, `search_text`, `git_read`, `job_status`, `job_list`) → `{ readOnlyHint: true, destructiveHint: false }`. Reversible writes (`edit_file`/`edit_files` back up before overwrite, `create_file` is create-only and refuses existing paths, `git_push` is prefix-whitelisted and non-force) → `{ readOnlyHint: false, destructiveHint: false }`. **Leave `job_start`, `job_stop`, `git_write` unannotated**: they keep the spec default `destructiveHint: true`, which is the intended consent gate for arbitrary execution and git writes.
   - Every top-level tool parameter must include a clear `.describe(...)` stating defaults, bounds, and relative-path base; return compact `JSON.stringify(out)` (no pretty-print indentation).
   - Do **not** nest one project directory inside another: exposing the parent exposes the child.
 
@@ -272,7 +272,7 @@ Register these 4 tool groups plus `list_projects` on `McpServer` using `zod`:
     - **Residual risk (documented, not closed)**: allowed interpreters (`node`, `python3`, `npm`/`make` scripts) can read any user-readable file by absolute path (bridge `.env`, `~/.config/gh/hosts.yml`, `data/oauth_store.json`) and send it out over the network. The binary denylist only raises the bar against the laziest injection; the real boundary is an OS-level sandbox (macOS `sandbox-exec` profile or a dedicated uid) — future hardening. Known tradeoffs of the `HOME` redirect: `npm` loses private-registry auth from `~/.npmrc` and rebuilds its cache per job.
     - **`gh` subcommand allowlist**: only `pr create/view/list/diff/checks`. Every other `gh` subcommand (`api`, `auth`, `release`, `repo`, `workflow`, `extension`, ...) → `COMMAND_BLOCKED`. On `pr create`, the file-reading flags `-F`, `-T`, `--template`, `--attach`, `--body-file`, `--recover` are rejected in every pflag form (including clustered short flags like `-dF`/`-fT` and `=value` forms); use inline `--body`/`-b`/`-t` strings. On view/list/checks the long `--template` stays allowed as an inline output formatter. Allowed calls run with `GH_TOKEN` injected from the bridge `.env`. Missing `GH_TOKEN` → `COMMAND_BLOCKED`.
     - **Sanctioned push shape & git global-flag block**: reject `command` starting with `-` (and pass `--` after `nice -n 19`) plus standalone `git-*` plumbing binaries (`git-config`, `git-remote`, `git-push`, ...). `git` rejects any global flags before the subcommand (`args[0]` must not start with `-`, e.g. `-C`, `--no-pager`, `--git-dir` — use `cwd` instead) so global options can never bypass the push check. `git push` is allowed only in the exact form `["push", "origin", "<branch>"]` where branch matches `^(?:wt|feat|fix|docs|chore|refactor|perf|test)/[A-Za-z0-9][A-Za-z0-9._-]*$` without `..` (env-configurable via `GIT_PUSH_PREFIXES`). All `job_start` git commands spawn with injected `-c core.hooksPath=/dev/null` and `GIT_TERMINAL_PROMPT=0`.
-    - **Sanctioned PR flow** (the only remote-write path): `git_write worktree_add` → `add` → `commit` → `job_start` `git push origin <branch>` → `job_start` `gh pr create --repo <owner>/<repo> --head <branch> ...`.
+    - **Sanctioned PR flow** (the only remote-write path): `git_write worktree_add` → `add` → `commit` → `git_push` (preferred; or `job_start` `git push origin <branch>`) → `job_start` `gh pr create --repo <owner>/<repo> --head <branch> ...`.
 - **`job_status`** (`RO` annotation)
   - Input: `{ job_id: string, wait_seconds?: number (0..25, default 0), tail_lines?: number (1..500, default 120) }`
   - Output: `{ job_id, status, command, project, cwd, exit_code, signal, duration_ms, log_tail, log_tail_truncated, log_cap_reached }`
@@ -285,7 +285,7 @@ Register these 4 tool groups plus `list_projects` on `McpServer` using `zod`:
   - Output: `{ job_id: string, status: JobStatus }` (returns the job's true final status — does not overwrite an already `completed`/`failed` status with `"stopped"`).
   - Kills the **entire process group** via `process.kill(-pid, "SIGTERM")`, waits up to `2000ms`, and sends `process.kill(-pid, "SIGKILL")` if any child/grandchild survives.
 
-### Group 4: Split `git_read` (`RO`) & `git_write` (Workspace-Confined via `cwd`)
+### Group 4: Split `git_read` (`RO`), `git_write` & `git_push` (`REVERSIBLE_WRITE`)
 - **`git_read`** (`RO` annotation — no host confirmation prompt)
   - Input: `{ project: string, action: "status" | "diff" | "log" | "show" | "worktree_list", cwd?: string (default ".", e.g. ".worktrees/bot-memory"), paths?: string[], ref?: string, staged?: boolean, stat_only?: boolean, limit?: number (1..100, default 20) }`
   - Output: `{ stdout: string, stderr: string, truncated?: boolean }` (output capped at 200KiB, redacted; git errors throw `GIT_FAILED` → `isError: true`).
@@ -295,6 +295,10 @@ Register these 4 tool groups plus `list_projects` on `McpServer` using `zod`:
   - Output: `{ stdout: string, stderr: string, truncated?: boolean }` (errors throw `GIT_FAILED` → `isError: true`).
   - Confined strictly to the selected project via `resolveSafe` (no hardcoded `_worktrees/` or `worktree_name` format restriction). `worktree_remove` refuses workspace root and verifies the target is a real linked git worktree.
   - Both `git_read` and `git_write` hard-block `push`, `remote`, `fetch`, `pull`, `config`, `-c`, `--no-index`, `--contents`, and `:` pathspec magic.
+- **`git_push`** (`REVERSIBLE_WRITE` annotation — decouples routine branch pushes from `job_start`'s destructive gate)
+  - Input: `{ project: string, branch: string, cwd?: string (default ".", e.g. ".worktrees/bot-memory"), set_upstream?: boolean (default false, passes `-u`), timeout_seconds?: number (1..120, default 60) }`
+  - Output: `{ stdout: string, stderr: string, truncated?: boolean }` (output capped at 200KiB, redacted; timeout throws `GIT_TIMEOUT`, git errors throw `GIT_FAILED`).
+  - Shares the exact `GIT_PUSH_PREFIXES` whitelist guard with `job_start` (default `wt|feat|fix|docs|chore|refactor|perf|test`, no `..`, no refspecs, no flags, hardcoded remote `origin`, `-c core.hooksPath=/dev/null`, `GIT_TERMINAL_PROMPT=0`); `cwd` is resolved with `write: true` (blocking `.git` and escapes).
 
 ---
 
@@ -341,13 +345,14 @@ Your implementation is **not done** until all 8 test suites below pass in `vites
    - Spawns a parent + child subprocess tree (`node -e` spawning a sleeping grandchild) and verifies `job_stop` terminates **both** PIDs via `-pid` process group signaling.
    - Command policy matrix: `gh` allows only `pr create/view/list/diff/checks` (`GH_TOKEN` required and injected only for `gh`); `git` blocks global flags before the subcommand (`--no-pager`, `-C`, `--git-dir`); `rg`/`grep` block `--hidden`/`--no-ignore`/`-u`/`-.` before `--`; raw network binaries and exec wrappers → `COMMAND_BLOCKED`; `git push` passes only in the exact `push origin <prefix>/<name>` form without `..`, and only that shape keeps the real `HOME`.
    - E2E sanctioned push: a `wt/<name>` worktree branch committed via `git_write` reaches a local bare remote through `job_start git push origin wt/<name>`, while `push origin main` is refused before spawn.
-6. **Split `git_read` & `git_write` Sandbox**:
+6. **Split `git_read`, `git_write` & `git_push` Sandbox**:
    - Allows `git_read` and `git_write` (`worktree_add`/`add`/`commit`/`worktree_remove`) on any in-project directory or worktree via `cwd` (e.g. `.worktrees/bot-memory` or main repo `.`).
    - Refuses `worktree_remove` on workspace root or plain non-worktree directories, throws `GIT_FAILED` on git command errors, and hard-blocks `push`, `remote`, `config`, `-c`, `--no-index`, `--contents`, `:` pathspec magic, and escaping paths/symlinks.
+   - Verifies `git_push` pushes whitelisted branches to `origin` (including `set_upstream: true` and custom `GIT_PUSH_PREFIXES`), and blocks `main`/`master`/flags/refspecs/`..`, `.git` or escaping `cwd`, and nonexistent branches.
 7. **End-to-End `/mcp` over HTTP (smoke & annotations)**:
    - `401` without a token; bare paths (`/mcp`, `/oauth/register`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`) return a bare `404`.
    - Path-aware discovery documents reachable (`/.well-known/oauth-authorization-server/<PREFIX>` returns prefixed `token_endpoint`; `/.well-known/oauth-protected-resource/<PREFIX>/mcp` returns prefixed `resource`).
-   - Full round-trip: dynamic register → authorize (PKCE, approve via CSRF form) → token exchange → `initialize` → `tools/list` (verifies all 13 tools, `RO`/`REVERSIBLE_WRITE`/unannotated gates, and non-empty `.describe()` on every parameter) → `read_file` (compact JSON + `<line>|` prefix); `tools/list` without `mcp-session-id` → `400`.
+   - Full round-trip: dynamic register → authorize (PKCE, approve via CSRF form) → token exchange → `initialize` → `tools/list` (verifies all 14 tools, `RO`/`REVERSIBLE_WRITE`/unannotated gates, and non-empty `.describe()` on every parameter) → `read_file` (compact JSON + `<line>|` prefix); `tools/list` without `mcp-session-id` → `400`.
 8. **Multi-Workspace Routing & Confinement (E2E)**:
    - Boots a bridge with `workspaceRoots: { proj2: ws2 }`, completes the full OAuth dance, then verifies:
      - `list_projects` returns `[{ name: "default", is_default: true }, { name: "proj2", is_default: false }]`;
