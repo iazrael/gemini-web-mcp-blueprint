@@ -47,7 +47,7 @@
 3. **4 组最小核心工具 + 多工作区路由扛住 90% 工程重活**
    `list_projects` + 全工具必选 `project`（支持 `WORKSPACE_ROOTS` 多仓隔离）；`list_dir` / `read_file` / `search_text`（默认跳过 `node_modules` / `.git`，500 条/500 行封顶 + 带行号输出 + 只读搜索免弹窗）、`edit_file` / `edit_files` / `create_file`（词法 + `realpathSync.native` 防软链 + 同文件多处原子批量改码 + 覆写自动备份 + `[已打码]` 拒写）、`job_start(wait_seconds: 0..25)` / `job_status` / `job_list` / `job_stop`（短命令单次往返 + `detached` 独立进程组 `-pid` 强杀 + `/tmp/mcp-job-<uuid>` 净室）、拆分式 `git_read`（只读免弹窗）与 `git_write`（统一 `cwd` 定位工作区内任意目录/worktree，不限目录名格式）。
 4. **零驻留异步派活**
-   通过独立浏览器 Profile 在 `gemini.google.com` 任务模式挂载自定义连接器 `@RemoteBridge`、下发工单 `JOB.md`；确认云端开始生成后即刻释放临时窗口，本机 0 标签页常驻内存占用。
+   通过独立浏览器 Profile 在 `gemini.google.com` 任务模式挂载自定义连接器 `@Airlock`（参考实现见 [iazrael/airlock-mcp](https://github.com/iazrael/airlock-mcp)）、下发工单 `JOB.md`；确认云端开始生成后即刻释放临时窗口，本机 0 标签页常驻内存占用。
 5. **本地三步收口验补丁**
    云端只输出 `REPORT.md` 与 `patch.diff`；本地先只打 `tests/*` 亲眼见红灯复现，再全量打补丁过 `npm test` + `tsc`，最后跨模型独立审查合入 `main`。
 

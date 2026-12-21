@@ -1,11 +1,11 @@
 ---
-name: remote-mcp-bridge-builder
-description: "Build a transparent, self-hosted TypeScript Remote MCP Bridge (StreamableHTTP + Cloudflare Named Tunnel + OAuth 2.1 + 4 minimal core tool groups + runtime security gates + Vitest acceptance suite) to connect gemini.google.com web mode to a local workspace."
+name: airlock-mcp-builder
+description: "Build a transparent, self-hosted TypeScript Remote MCP Bridge (`airlock-mcp`: StreamableHTTP + Cloudflare Named Tunnel + OAuth 2.1 + 4 minimal core tool groups + runtime security gates + Vitest acceptance suite) to connect gemini.google.com web mode to a local workspace."
 ---
 
-# Remote MCP Bridge — Agent Implementation Specification (`SKILL.md`)
+# Airlock MCP (`airlock-mcp`) — Agent Implementation Specification (`SKILL.md`)
 
-When the user asks you to build the Gemini Web Remote MCP Bridge from this blueprint, implement the complete TypeScript project in `~/workspace/remote-mcp-bridge/` (or the user's chosen workspace directory) strictly following every contract, guard, and Vitest acceptance case below.
+When the user asks you to build `airlock-mcp` from this blueprint, implement the complete TypeScript project in `~/workspace/airlock-mcp/` (or the user's chosen workspace directory) strictly following every contract, guard, and Vitest acceptance case below.
 
 Do **not** ask the user to install third-party black-box plugins. Write clean, auditable TypeScript directly in their local project and run `npm test` + `npm run build` until 100% green.
 
@@ -16,7 +16,7 @@ Do **not** ask the user to install third-party black-box plugins. Write clean, a
 - Runtime: **Node.js `>=20`**, ESM (`"type": "module"`), TypeScript strict mode (`"module": "NodeNext"`).
 - Recommended layout:
   ```text
-  remote-mcp-bridge/
+  airlock-mcp/
   ├── package.json
   ├── tsconfig.json
   ├── .env.example
@@ -42,7 +42,7 @@ Do **not** ask the user to install third-party black-box plugins. Write clean, a
 - Required `package.json` dependencies:
   ```json
   {
-    "name": "remote-mcp-bridge",
+    "name": "airlock-mcp",
     "version": "0.1.0",
     "type": "module",
     "engines": { "node": ">=20" },
@@ -250,7 +250,7 @@ Register these 4 tool groups plus `list_projects` on `McpServer` using `zod`:
     1. Lexical + `fs.realpathSync.native` check (reject `..` traversal and symlinks resolving outside workspace or into `.git` / secret targets) and 5MiB `new_text` limit.
     2. **Redaction write-back rejection**: if `new_text` (or `old_text`) contains `[已打码]`, immediately throw `REDACTION_MARKER_REJECTED` before touching disk.
     3. Require exact match count === `expected_replacements`.
-    4. **Mandatory pre-overwrite backup**: copy original file to `~/.remote-mcp-bridge/backups/<timestamp>_<nonce>_<encoded_relpath>` before atomic write. Periodic housekeeping (on startup + every 30m) prunes backups older than 7 days and trims oldest files beyond 500 entries (skipping symlinks and non-timestamped files).
+    4. **Mandatory pre-overwrite backup**: copy original file to `~/.airlock-mcp/backups/<timestamp>_<nonce>_<encoded_relpath>` before atomic write. Periodic housekeeping (on startup + every 30m) prunes backups older than 7 days and trims oldest files beyond 500 entries (skipping symlinks and non-timestamped files).
 - **`edit_files` (atomic batch — multi-file and same-file multi-hunk)**:
   - Input: `{ project: string, edits: Array<{ path, old_text, new_text, expected_replacements? }> (1..20) }`
   - Output: `{ applied_edits: number, files_modified: number, results: Array<{ path, replacements, backup_path }> }`
